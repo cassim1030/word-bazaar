@@ -1,6 +1,6 @@
-// Boot and the frame loop. ?seed=N fixes the day. ?shot=start|play|end (with
-// &seed=N) stages that scene instead of running the loop, paints it twice and
-// sets window.__shotReady for a screenshot.
+// Boot and the frame loop. ?seed=N fixes the day. ?shot=start|play|end
+// (with &seed=N) stages that scene instead of running the loop, paints it
+// twice and sets window.__shotReady for a screenshot.
 import { CONFIG } from './config.js';
 import { Market, SCREEN_TITLE, SCREEN_PLAY, SCREEN_OVER } from './market.js';
 import { draw, zoneAt } from './render.js';
@@ -15,6 +15,7 @@ const statusEl = document.getElementById('status');
 const ctx = canvas.getContext('2d');
 const params = new URLSearchParams(location.search);
 
+// The day's seed: ?seed=N when given, otherwise today's date.
 const seedParam = Number(params.get('seed'));
 const seed = Number.isInteger(seedParam) ? seedParam : dayNumber();
 let market = new Market(seed);
@@ -23,6 +24,7 @@ let lastStatus = '';
 const shot = params.get('shot');
 if (shot) runShot(shot);
 
+// Fit the 1280x800 board into the window, keeping its shape.
 function fitCanvas() {
   const scale = Math.min(window.innerWidth / CONFIG.width, window.innerHeight / CONFIG.height);
   canvas.style.width = `${Math.floor(CONFIG.width * scale)}px`;
@@ -31,16 +33,33 @@ function fitCanvas() {
 window.addEventListener('resize', fitCanvas);
 fitCanvas();
 
+/** Keep the screen-reader status line in step with the game. */
 function announce() {
-  const text = market.screen === SCREEN_TITLE
-    ? 'Word Bazaar. A little shop that sells words. Press Enter to play today\'s day.'
-    : market.screen === SCREEN_OVER
-      ? `The day is done. You earned ${market.coins} coins and served ${market.served} orders.`
-      : `${market.message} Coins ${market.coins}. ${Math.ceil(market.timeLeft)} seconds left.`;
+  let text;
+  if (market.screen === SCREEN_TITLE) {
+    text = 'Word Bazaar. A little shop that sells words. Press Enter to play today\'s day.';
+  } else if (market.screen === SCREEN_OVER) {
+    text = `The day is done. You earned ${market.coins} coins and served ${market.served} orders.`;
+  } else {
+    text = `${market.message} Coins ${market.coins}. ${Math.ceil(market.timeLeft)} seconds left.`;
+  }
   if (text !== lastStatus) {
     statusEl.textContent = text;
     lastStatus = text;
   }
+}
+
+/** Start a fresh day: today's date for the daily game, random for practice. */
+function freshDay(daily) {
+  market = daily ? new Market(dayNumber()) : new Market(Date.now() % 2147483647);
+  market.startDay();
+  sfx.click();
+}
+
+/** A shop purchase: a coin sound when it goes through, an error when not. */
+function shopBuy(ok) {
+  if (ok) sfx.coin();
+  else sfx.error();
 }
 
 function onAction(action, arg) {
@@ -50,27 +69,26 @@ function onAction(action, arg) {
   }
   if (market.screen === SCREEN_TITLE) {
     if (action === ACTION.START_TODAY || action === ACTION.SERVE) {
-      market = new Market(dayNumber());
-      market.startDay();
-      sfx.click();
+      freshDay(true);
     } else if (action === ACTION.START_PRACTICE) {
-      market = new Market(Date.now() % 2147483647);
-      market.startDay();
-      sfx.click();
+      freshDay(false);
     }
     return;
   }
   if (market.screen === SCREEN_OVER) {
     if (action === ACTION.AGAIN || action === ACTION.SERVE) {
-      market = new Market(Date.now() % 2147483647);
-      market.startDay();
-      sfx.click();
+      freshDay(false);
     } else if (action === ACTION.COPY) {
       copyResults();
     }
     return;
   }
   // Playing.
+  playAction(action, arg);
+}
+
+/** What an action does while a day is running. */
+function playAction(action, arg) {
   switch (action) {
     case ACTION.LETTER:
       market.typeLetter(arg);
@@ -97,16 +115,13 @@ function onAction(action, arg) {
       market.clearWord();
       break;
     case ACTION.SHOP_FRESH:
-      if (market.buyFreshRack()) sfx.coin();
-      else sfx.error();
+      shopBuy(market.buyFreshRack());
       break;
     case ACTION.SHOP_CUSTOMER:
-      if (market.buyNewCustomer()) sfx.coin();
-      else sfx.error();
+      shopBuy(market.buyNewCustomer());
       break;
     case ACTION.SHOP_TIME:
-      if (market.buyExtraTime()) sfx.coin();
-      else sfx.error();
+      shopBuy(market.buyExtraTime());
       break;
     default:
       break;

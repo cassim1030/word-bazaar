@@ -1,31 +1,36 @@
-// Customer orders: what a customer wants, what it pays, and whether a word
-// fills it. Every order is built from a real word in the list, so an order is
-// always answerable in principle — the question is whether your rack agrees.
+// Customer orders: what a customer asks for, what it pays, and whether a
+// word fills it. Every order is grown from a real word in the list, so an
+// order always has an answer in principle — the question is whether the
+// rack on the counter agrees.
 import { CONFIG } from './config.js';
 import { WORDS } from './words.js';
 import { pick, pickWeighted, randInt } from './random.js';
 
-/** Words of one length, grouped once at boot for order sampling. */
+/** The word list, uppercased and grouped by length once at boot. */
 const BY_LENGTH = {};
 for (const word of WORDS) {
   const upper = word.toUpperCase();
-  (BY_LENGTH[upper.length] ??= []).push(upper);
+  if (!BY_LENGTH[upper.length]) BY_LENGTH[upper.length] = [];
+  BY_LENGTH[upper.length].push(upper);
+}
+
+/** Turn the config's weight tables into [[value, weight], ...] picks. */
+function weightedEntries(weights) {
+  return Object.entries(weights).map(([key, weight]) => [key, weight]);
 }
 
 /**
- * Make one order: pick a length, pick a word of that length, then pick a
- * constraint that word satisfies. `force` pins {length, kind} — the day opens
+ * Build one order. A length and a kind are drawn by weight, a word of that
+ * length is sampled, and the constraint letter is taken from that word, so
+ * the order is always fillable. `force` pins {length, kind} — the day opens
  * with an any-3 order so the first rack almost always has a sale.
  */
 export function makeOrder(rng, id, force = null) {
-  const length = force?.length ?? pickWeighted(
+  const length = force?.length ?? Number(pickWeighted(
     rng,
-    Object.entries(CONFIG.orderLengthWeights).map(([len, w]) => [Number(len), w]),
-  );
-  const kind = force?.kind ?? pickWeighted(
-    rng,
-    Object.entries(CONFIG.orderKindWeights).map(([k, w]) => [k, w]),
-  );
+    weightedEntries(CONFIG.orderLengthWeights).map(([len, w]) => [Number(len), w]),
+  ));
+  const kind = force?.kind ?? pickWeighted(rng, weightedEntries(CONFIG.orderKindWeights));
   const sample = pick(rng, BY_LENGTH[length]);
   let letter = null;
   if (kind === 'starts') letter = sample[0];
@@ -35,7 +40,7 @@ export function makeOrder(rng, id, force = null) {
   return { id, length, kind, letter, reward, sample };
 }
 
-/** The order as a customer would say it. */
+/** The order the way a customer would say it out loud. */
 export function orderText(order) {
   const n = order.length;
   if (order.kind === 'starts') return `${n} letters · starts with ${order.letter}`;
@@ -44,7 +49,7 @@ export function orderText(order) {
   return `any ${n}-letter word`;
 }
 
-/** True when `word` fills this order (length, and the letter rule). */
+/** True when `word` fills this order: the right length, and the letter rule. */
 export function fillsOrder(word, order) {
   if (word.length !== order.length) return false;
   if (order.kind === 'starts') return word[0] === order.letter;
@@ -53,7 +58,7 @@ export function fillsOrder(word, order) {
   return true;
 }
 
-/** The first order in `orders` that `word` fills, or null. */
+/** The first order in `orders` that `word` fills, or null when none fits. */
 export function matchingOrder(word, orders) {
   for (const order of orders) {
     if (fillsOrder(word, order)) return order;

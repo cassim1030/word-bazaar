@@ -1,6 +1,7 @@
 // The market itself: the day, the rack, the coins, the streak, the shop.
 // Pure state and rules — it knows nothing about the screen. The renderer
-// reads this; input writes to it through these methods.
+// reads this; input writes to it through these methods. Nothing in here
+// draws, listens, or talks to the network.
 import { CONFIG } from './config.js';
 import { WORD_SET } from './words.js';
 import { drawTiles, letterCounts, canSpell, wordValue } from './letters.js';
@@ -39,11 +40,13 @@ export class Market {
     this.nextOrderId = 1;
     // The day opens with an any-3 order, so the first rack almost always has a sale.
     this.orders.push(this.newOrder({ length: 3, kind: 'any' }));
-    for (let i = 1; i < CONFIG.orderSlots; i += 1) this.orders.push(this.newOrder());
+    for (let i = 1; i < CONFIG.orderSlots; i += 1) {
+      this.orders.push(this.newOrder());
+    }
     this.bag = [];
-    const { drawn, bag } = drawTiles(this.rng, this.bag, CONFIG.rackSize);
-    this.rack = drawn;
-    this.bag = bag;
+    const firstDraw = drawTiles(this.rng, this.bag, CONFIG.rackSize);
+    this.rack = firstDraw.drawn;
+    this.bag = firstDraw.bag;
   }
 
   newOrder(force = null) {
@@ -54,22 +57,24 @@ export class Market {
 
   /** The word spelled so far, as a string. */
   get currentWord() {
-    return this.typed.map((i) => this.rack[i]).join('');
+    return this.typed.map((index) => this.rack[index]).join('');
   }
 
-  /** The rack letters not yet used by the typed word. */
+  /** The rack letters not yet used by the typed word, as counts. */
   get rackCounts() {
     const used = new Set(this.typed);
     const counts = {};
-    this.rack.forEach((letter, i) => {
-      if (!used.has(i)) counts[letter] = (counts[letter] ?? 0) + 1;
+    this.rack.forEach((letter, index) => {
+      if (used.has(index)) return;
+      counts[letter] = (counts[letter] ?? 0) + 1;
     });
     return counts;
   }
 
-  /** The streak multiplier right now. */
+  /** The streak multiplier right now: +25% a serve, capped at x2. */
   get multiplier() {
-    return Math.min(1 + CONFIG.streakStep * Math.max(0, this.streak), CONFIG.streakCap);
+    const steps = Math.max(0, this.streak);
+    return Math.min(1 + CONFIG.streakStep * steps, CONFIG.streakCap);
   }
 
   startDay() {
@@ -78,7 +83,7 @@ export class Market {
     this.say('Serve the customers before the day ends!', 'good');
   }
 
-  /** One frame of the day clock. */
+  /** One frame of the day clock; the day ends when it runs out. */
   tick(dt) {
     if (this.screen !== SCREEN_PLAY) return;
     this.timeLeft -= dt;
@@ -97,8 +102,11 @@ export class Market {
   tapTile(index) {
     if (this.screen !== SCREEN_PLAY) return;
     const at = this.typed.indexOf(index);
-    if (at >= 0) this.typed.splice(at, 1);
-    else if (this.typed.length < 7) this.typed.push(index);
+    if (at >= 0) {
+      this.typed.splice(at, 1);
+      return;
+    }
+    if (this.typed.length < 7) this.typed.push(index);
   }
 
   /** Type a letter from the keyboard: use the first free tile holding it. */
@@ -106,10 +114,10 @@ export class Market {
     if (this.screen !== SCREEN_PLAY) return;
     const used = new Set(this.typed);
     for (let i = 0; i < this.rack.length; i += 1) {
-      if (!used.has(i) && this.rack[i] === letter) {
-        this.typed.push(i);
-        return;
-      }
+      if (used.has(i)) continue;
+      if (this.rack[i] !== letter) continue;
+      this.typed.push(i);
+      return;
     }
   }
 
@@ -127,10 +135,24 @@ export class Market {
     this.targetOrderId = this.targetOrderId === id ? null : id;
   }
 
-  /** Serve the typed word. Returns 'sold' (filled an order) | 'sold-market'
-   *  (a real word no order wanted: it sells at its letter value, no bonus) |
-   *  'not-a-word' | 'too-short'. A real word always sells, so the stall is
-   *  never stuck; the orders are where the money is. */
+  /** The aimed-at order, when the typed word actually fills it. */
+  targetedOrder() {
+    if (this.targetOrderId === null) return null;
+    const order = this.orders.find((o) => o.id === this.targetOrderId);
+    if (!order) return null;
+    return matchingOrder(this.currentWord, [order]) ? order : null;
+  }
+
+  breakStreak() {
+    this.streak = 0;
+  }
+
+  /**
+   * Serve the typed word. Returns 'sold' (filled an order) | 'sold-market'
+   * (a real word no order wanted: it sells at its letter value, no bonus) |
+   * 'not-a-word' | 'too-short' | 'idle'. A real word always sells, so the
+   * stall is never stuck; the orders are where the money is.
+   */
   serve() {
     if (this.screen !== SCREEN_PLAY) return 'idle';
     const word = this.currentWord;
@@ -148,8 +170,7 @@ export class Market {
       return 'not-a-word';
     }
     const value = wordValue(word);
-    const order = this.targetedOrder()
-      ?? matchingOrder(word, this.orders);
+    const order = this.targetedOrder() ?? matchingOrder(word, this.orders);
     let earned;
     let result;
     if (order) {
@@ -170,16 +191,20 @@ export class Market {
     this.sold.unshift({ word, coins: earned });
     if (this.sold.length > 8) this.sold.pop();
     if (order) {
-      this.say(`SOLD! ${word} — ${earned} coins${this.streak > 1 ? ` · streak x${this.multiplier.toFixed(2).replace(/0$/, '')}` : ''}`, 'good');
+      const streakNote = this.streak > 1
+        ? ` · streak x${this.multiplier.toFixed(2).replace(/0$/, '')}`
+        : '';
+      this.say(`SOLD! ${word} — ${earned} coins${streakNote}`, 'good');
     } else {
       this.say(`Sold at market price — no order wanted ${word} (${earned} coins). Aim for an order card next time!`, 'good');
     }
     // Refill the rack with the tiles the word used, then replace the order.
-    const used = this.typed.length;
-    const { drawn, bag } = drawTiles(this.rng, this.bag, used);
-    this.bag = bag;
+    // Count the used tiles first: the refill runs before typed is cleared.
+    const usedTiles = this.typed.length;
+    const refill = drawTiles(this.rng, this.bag, usedTiles);
+    this.bag = refill.bag;
     const kept = this.rack.filter((_, i) => !this.typed.includes(i));
-    this.rack = kept.concat(drawn);
+    this.rack = kept.concat(refill.drawn);
     this.typed = [];
     if (order) {
       this.orders = this.orders.filter((o) => o.id !== order.id);
@@ -189,28 +214,18 @@ export class Market {
     return result;
   }
 
-  targetedOrder() {
-    if (this.targetOrderId === null) return null;
-    const order = this.orders.find((o) => o.id === this.targetOrderId);
-    if (!order) return null;
-    return matchingOrder(this.currentWord, [order]) ? order : null;
-  }
-
-  breakStreak() {
-    this.streak = 0;
-  }
-
   /** Shop: throw the rack away and draw a fresh one. */
   buyFreshRack() {
     if (this.screen !== SCREEN_PLAY) return false;
-    if (this.coins < CONFIG.shop.freshRack) {
-      this.say(`Fresh letters cost ${CONFIG.shop.freshRack} coins — you have ${this.coins}.`, 'bad');
+    const price = CONFIG.shop.freshRack;
+    if (this.coins < price) {
+      this.say(`Fresh letters cost ${price} coins — you have ${this.coins}.`, 'bad');
       return false;
     }
-    this.coins -= CONFIG.shop.freshRack;
-    const { drawn, bag } = drawTiles(this.rng, this.bag, CONFIG.rackSize);
-    this.rack = drawn;
-    this.bag = bag;
+    this.coins -= price;
+    const fresh = drawTiles(this.rng, this.bag, CONFIG.rackSize);
+    this.rack = fresh.drawn;
+    this.bag = fresh.bag;
     this.typed = [];
     this.say('Fresh letters on the rack!', 'good');
     return true;
@@ -219,11 +234,12 @@ export class Market {
   /** Shop: send one customer away and welcome a new one. */
   buyNewCustomer() {
     if (this.screen !== SCREEN_PLAY) return false;
-    if (this.coins < CONFIG.shop.newCustomer) {
-      this.say(`A new customer costs ${CONFIG.shop.newCustomer} coins — you have ${this.coins}.`, 'bad');
+    const price = CONFIG.shop.newCustomer;
+    if (this.coins < price) {
+      this.say(`A new customer costs ${price} coins — you have ${this.coins}.`, 'bad');
       return false;
     }
-    this.coins -= CONFIG.shop.newCustomer;
+    this.coins -= price;
     const target = this.targetOrderId !== null
       ? this.orders.find((o) => o.id === this.targetOrderId)
       : this.orders[0];
@@ -241,11 +257,12 @@ export class Market {
       this.say('The day can only stretch twice — make it count.', 'bad');
       return false;
     }
-    if (this.coins < CONFIG.shop.extraTime) {
-      this.say(`Ten more seconds cost ${CONFIG.shop.extraTime} coins — you have ${this.coins}.`, 'bad');
+    const price = CONFIG.shop.extraTime;
+    if (this.coins < price) {
+      this.say(`Ten more seconds cost ${price} coins — you have ${this.coins}.`, 'bad');
       return false;
     }
-    this.coins -= CONFIG.shop.extraTime;
+    this.coins -= price;
     this.timeBuys += 1;
     this.timeLeft += CONFIG.shop.extraTimeSeconds;
     this.say(`+${CONFIG.shop.extraTimeSeconds} seconds! The day stretches a little.`, 'good');

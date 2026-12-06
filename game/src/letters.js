@@ -1,52 +1,60 @@
-// The tile bag and letter values: what a rack is drawn from, and what each
-// letter is worth when it is sold as part of a word.
+// The letter tiles: the bag they are drawn from, and what each letter is
+// worth once it is sold as part of a word. A rack is just seven tiles from
+// the bag; the bag refills itself when it runs dry.
 import { CONFIG } from './config.js';
 import { shuffled } from './random.js';
 
-/** A fresh bag: every letter as many times as the config holds, shuffled. */
+/** A fresh, shuffled bag: each letter as many times as the config holds. */
 export function newBag(rng) {
   const tiles = [];
-  for (const [letter, count] of Object.entries(CONFIG.bagCounts)) {
+  for (const letter of Object.keys(CONFIG.bagCounts)) {
+    const count = CONFIG.bagCounts[letter];
     for (let i = 0; i < count; i += 1) tiles.push(letter);
   }
   return shuffled(rng, tiles);
 }
 
-/** Draw `n` tiles from `bag` (refilling and reshuffling it when it runs out). */
+/**
+ * Draw `n` tiles off the top of `bag`, reshuffling a fresh bag when it runs
+ * out. Returns the drawn tiles and the bag that is left.
+ */
 export function drawTiles(rng, bag, n) {
   const drawn = [];
-  let current = bag;
+  let rest = bag;
   while (drawn.length < n) {
-    if (current.length === 0) current = newBag(rng);
-    drawn.push(current.pop());
+    if (rest.length === 0) rest = newBag(rng);
+    drawn.push(rest.pop());
   }
-  return { drawn, bag: current };
+  return { drawn, bag: rest };
 }
 
-/** The point value of one letter. */
+/** What one letter is worth, by the config's Scrabble-like table. */
 export function letterValue(letter) {
-  return CONFIG.letterPoints[letter] ?? 1;
+  const value = CONFIG.letterPoints[letter];
+  return value === undefined ? 1 : value;
 }
 
-/** The point value of a whole word: the sum of its letters. */
+/** What a whole word is worth: its letters added up. */
 export function wordValue(word) {
   let total = 0;
-  for (const letter of word) total += letterValue(letter);
+  for (let i = 0; i < word.length; i += 1) total += letterValue(word[i]);
   return total;
 }
 
-/** Letter counts of a word or a rack, as {A: 2, ...}. */
+/** How many of each letter a word or a rack holds, as {A: 2, ...}. */
 export function letterCounts(letters) {
   const counts = {};
-  for (const letter of letters) counts[letter] = (counts[letter] ?? 0) + 1;
+  for (const letter of letters) {
+    counts[letter] = (counts[letter] ?? 0) + 1;
+  }
   return counts;
 }
 
-/** True when `word` can be spelled from the letters in `rackCounts`. */
+/** True when the letters in `rackCounts` can spell `word`. */
 export function canSpell(word, rackCounts) {
   const need = letterCounts(word);
-  for (const [letter, count] of Object.entries(need)) {
-    if ((rackCounts[letter] ?? 0) < count) return false;
+  for (const letter of Object.keys(need)) {
+    if ((rackCounts[letter] ?? 0) < need[letter]) return false;
   }
   return true;
 }

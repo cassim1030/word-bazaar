@@ -1,6 +1,8 @@
-// Tiny sounds, made with the Web Audio oscillator — no audio files, no
-// network. Silent until the first click or keypress, and muteable with M.
-let ctx = null;
+// Little sounds, made with a Web Audio oscillator — no audio files, no
+// network. The game stays silent until the first click or keypress, and M
+// mutes it. If the browser has no audio device, everything here quietly
+// does nothing and the game plays on.
+let audio = null;
 let muted = false;
 
 export function isMuted() {
@@ -12,28 +14,41 @@ export function toggleMute() {
   return muted;
 }
 
+/** One short tone: `freq` Hz, `seconds` long, starting `when` seconds late. */
 function tone(freq, seconds, type = 'sine', when = 0) {
   if (muted) return;
   try {
-    ctx ??= new (window.AudioContext ?? window.webkitAudioContext)();
-    if (ctx.state === 'suspended') void ctx.resume();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    if (audio === null) {
+      const Ctor = window.AudioContext ?? window.webkitAudioContext;
+      audio = new Ctor();
+    }
+    if (audio.state === 'suspended') void audio.resume();
+    const start = audio.currentTime + when;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
     osc.type = type;
     osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.12, ctx.currentTime + when);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + when + seconds);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(ctx.currentTime + when);
-    osc.stop(ctx.currentTime + when + seconds);
+    gain.gain.setValueAtTime(0.12, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start(start);
+    osc.stop(start + seconds);
   } catch {
-    // No audio device, or the browser said no: the game plays on silently.
+    // No audio device, or the browser said no: play on silently.
   }
 }
 
 export const sfx = {
   click() { tone(660, 0.06, 'triangle'); },
-  coin() { tone(880, 0.09, 'sine'); tone(1318, 0.14, 'sine', 0.08); },
+  coin() {
+    tone(880, 0.09, 'sine');
+    tone(1318, 0.14, 'sine', 0.08);
+  },
   error() { tone(160, 0.18, 'sawtooth'); },
-  win() { tone(523, 0.12, 'sine'); tone(659, 0.12, 'sine', 0.1); tone(784, 0.2, 'sine', 0.2); },
+  win() {
+    tone(523, 0.12, 'sine');
+    tone(659, 0.12, 'sine', 0.1);
+    tone(784, 0.2, 'sine', 0.2);
+  },
 };

@@ -1,5 +1,6 @@
-// Keyboard and pointer input: raw events in, named actions out. main.js
-// decides what each action does for the screen the game is on.
+// Keyboard and pointer input: raw events in, named actions out. This file
+// knows nothing about screens or rules — main.js decides what each action
+// means for the screen the game is on.
 export const ACTION = {
   LETTER: 'letter',
   SERVE: 'serve',
@@ -19,9 +20,12 @@ export const ACTION = {
 
 /**
  * Wire the canvas and the keyboard. `onAction(action, arg)` fires for every
- * game action; pointer taps resolve through `zoneAt(logicalX, logicalY)`.
+ * game action; pointer taps resolve through `zoneAt(logicalX, logicalY)`,
+ * which maps a point in the 1280x800 logical board to a zone id.
  */
 export function wireInput(canvas, zoneAt, onAction) {
+  // The canvas may be scaled to fit the window; scale the tap back to
+  // logical board coordinates before asking which zone it landed in.
   const toLogical = (event) => {
     const rect = canvas.getBoundingClientRect();
     return {
@@ -31,16 +35,22 @@ export function wireInput(canvas, zoneAt, onAction) {
   };
 
   canvas.addEventListener('pointerdown', (event) => {
-    const { x, y } = toLogical(event);
-    const zone = zoneAt(x, y);
-    if (!zone) return;
+    const point = toLogical(event);
+    const zone = zoneAt(point.x, point.y);
+    if (zone === null) return;
     event.preventDefault();
-    if (zone.startsWith('tile-')) onAction(ACTION.TAP_TILE, Number(zone.slice(5)));
-    else if (zone.startsWith('order-')) onAction(ACTION.TAP_ORDER, Number(zone.slice(6)));
-    else onAction(zone);
+    if (zone.startsWith('tile-')) {
+      onAction(ACTION.TAP_TILE, Number(zone.slice(5)));
+    } else if (zone.startsWith('order-')) {
+      onAction(ACTION.TAP_ORDER, Number(zone.slice(6)));
+    } else {
+      // Every other zone id is itself an action name.
+      onAction(zone);
+    }
   });
 
   window.addEventListener('keydown', (event) => {
+    // Leave shortcuts with a modifier key alone.
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     if (/^[a-zA-Z]$/.test(key)) {

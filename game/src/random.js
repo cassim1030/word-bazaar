@@ -1,30 +1,37 @@
-// A tiny seeded RNG (mulberry32) so a day, a rack and a screenshot are the
-// same every time the same seed is used. No Math.random anywhere in the game.
+// Seeded randomness. One tiny generator (mulberry32) drives the whole game:
+// the same seed always deals the same racks, the same customers, the same
+// day. Nothing in the game calls Math.random, so a day is replayable and a
+// screenshot is reproducible.
 export function makeRng(seed) {
-  let a = seed >>> 0;
+  let state = seed >>> 0;
   return function next() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** Integer in [min, max] from `rng`. */
+/** A whole number between `min` and `max`, both ends included. */
 export function randInt(rng, min, max) {
-  return min + Math.floor(rng() * (max - min + 1));
+  const span = max - min + 1;
+  return min + Math.floor(rng() * span);
 }
 
-/** One element of `items`, uniformly, from `rng`. */
+/** One item of `items`, each equally likely. */
 export function pick(rng, items) {
-  return items[Math.floor(rng() * items.length)];
+  const at = Math.floor(rng() * items.length);
+  return items[at];
 }
 
-/** A weighted pick: `entries` is [[value, weight], ...]. */
+/**
+ * A weighted draw: `entries` is [[value, weight], ...]; a heavier weight
+ * wins more often. Falls back to the last entry if rounding leaves a gap.
+ */
 export function pickWeighted(rng, entries) {
   let total = 0;
-  for (const [, weight] of entries) total += weight;
+  for (const entry of entries) total += entry[1];
   let roll = rng() * total;
   for (const [value, weight] of entries) {
     roll -= weight;
@@ -33,17 +40,23 @@ export function pickWeighted(rng, entries) {
   return entries[entries.length - 1][0];
 }
 
-/** Fisher-Yates shuffle of a copy, from `rng`. */
+/** A shuffled copy of `items` (Fisher-Yates); the original is untouched. */
 export function shuffled(rng, items) {
   const out = items.slice();
   for (let i = out.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
+    const held = out[i];
+    out[i] = out[j];
+    out[j] = held;
   }
   return out;
 }
 
-/** The day number for a date: days since 1970-01-01 UTC. Same day, same seed. */
+/**
+ * The number of the day a date falls on: whole days since 1970-01-01 UTC.
+ * One date, one number — so every player shares one seed per day.
+ */
 export function dayNumber(date = new Date()) {
-  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
+  const startOfDay = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  return Math.floor(startOfDay / 86400000);
 }
